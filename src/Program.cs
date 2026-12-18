@@ -3,10 +3,18 @@ namespace KeySwitcher;
 internal static class Program
 {
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
-        using var mutex = new Mutex(true, @"Local\KeySwitcher.SingleInstance", out bool isFirst);
-        if (!isFirst)
+        bool justUpdated = Updater.WasJustUpdated(args);
+
+        using var mutex = new Mutex(true, @"Local\KeySwitcher.SingleInstance", out bool owned);
+        if (!owned && justUpdated)
+        {
+            // Started by the updater: the old version is still closing. Wait for it.
+            try { owned = mutex.WaitOne(TimeSpan.FromSeconds(15)); }
+            catch (AbandonedMutexException) { owned = true; }
+        }
+        if (!owned)
         {
             MessageBox.Show("Key Switcher is already running in the system tray.", "Key Switcher",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -18,7 +26,14 @@ internal static class Program
         Application.ThreadException += (_, e) => Log.Error(e.Exception, "UI thread");
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Error(e.ExceptionObject as Exception, "unhandled");
 
-        Application.Run(new TrayApp());
-        GC.KeepAlive(mutex);
+        Updater.CleanupAfterUpdate();
+        try
+        {
+            Application.Run(new TrayApp(justUpdated));
+        }
+        finally
+        {
+            mutex.ReleaseMutex(); // let an updated copy start right away
+        }
     }
 }

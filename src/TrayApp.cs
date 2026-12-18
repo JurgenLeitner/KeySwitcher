@@ -21,7 +21,7 @@ internal sealed class TrayApp : ApplicationContext
     ToolStripMenuItem _miEnabled = null!, _miOverlay = null!, _miTrayLang = null!, _miStartup = null!,
                       _miTrigRelease = null!, _miTrigPress = null!, _miDirect = null!, _miWinSpace = null!;
 
-    public TrayApp()
+    public TrayApp(bool justUpdated = false)
     {
         _s = Settings.TryLoad(out string? error, out bool firstRun) ?? new Settings();
 
@@ -56,6 +56,8 @@ internal sealed class TrayApp : ApplicationContext
 
         if (error != null)
             ShowBalloon("Key Switcher – settings", error, ToolTipIcon.Warning);
+        else if (justUpdated)
+            ShowBalloon("Key Switcher updated", $"Now running v{AppInfo.VersionText}.", ToolTipIcon.Info);
         else if (firstRun)
             ShowBalloon("Key Switcher is running",
                 "Press Left Shift + Right Shift to switch language.\nRight-click this icon for options.", ToolTipIcon.Info);
@@ -197,7 +199,7 @@ internal sealed class TrayApp : ApplicationContext
             Process.Start(new ProcessStartInfo(Settings.Folder) { UseShellExecute = true }));
         var editSettings = new ToolStripMenuItem("Edit settings.json", null, (_, _) =>
             Process.Start(new ProcessStartInfo("notepad.exe", $"\"{Settings.FilePath}\"") { UseShellExecute = true }));
-        var updates = new ToolStripMenuItem("Check for updates…", null, async (_, _) => await Updater.CheckAsync(_s.UpdateRepo));
+        var updates = new ToolStripMenuItem("Check for updates…", null, async (_, _) => await Updater.CheckAsync(_s.UpdateRepo, ExitThread));
         var exit = new ToolStripMenuItem("Exit", null, (_, _) => ExitThread());
 
         menu.Items.AddRange(new ToolStripItem[]

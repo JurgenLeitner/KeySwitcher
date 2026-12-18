@@ -99,7 +99,8 @@ internal static class Updater
     const string Title = "Key Switcher – Updates";
     static bool _busy;
 
-    public static async Task CheckAsync(string repo)
+    /// <param name="exitApp">Called after the new version has been started, so this copy can close.</param>
+    public static async Task CheckAsync(string repo, Action exitApp)
     {
         if (_busy) return;
         repo = (repo ?? "").Trim();
@@ -147,12 +148,25 @@ internal static class Updater
                 return;
             }
 
-            var answer = MessageBox.Show(
-                $"A new version is available: v{latest.ToString(3)}  (you have v{AppInfo.VersionText})\n\n" +
-                (notes.Length > 0 ? notes + "\n\n" : "") + "Open the download page?",
-                Title, MessageBoxButtons.YesNo, MessageBoxIcon.Information);
-            if (answer == DialogResult.Yes && page.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase))
-                Process.Start(new ProcessStartInfo(page) { UseShellExecute = true });
+            string header = $"A new version is available: v{latest.ToString(3)}  (you have v{AppInfo.VersionText})\n\n" +
+                            (notes.Length > 0 ? notes + "\n\n" : "");
+
+            var asset = FindExeAsset(root);
+            if (asset is null)
+            {
+                // Release has no exe attached: fall back to the release page.
+                if (MessageBox.Show(header + "Open the download page?", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes
+                    && page.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase))
+                    Process.Start(new ProcessStartInfo(page) { UseShellExecute = true });
+                return;
+            }
+
+            if (MessageBox.Show(header + "Download and install it now? Key Switcher will restart.",
+                    Title, MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes)
+                return;
+
+            byte[] exe = await DownloadAsync(http, asset.Value.Url, asset.Value.Digest);
+            Install(exe, latest, exitApp);
         }
         catch (Exception ex)
         {
@@ -163,6 +177,123 @@ internal static class Updater
         {
             _busy = false;
         }
+    }
+
+    const string UpdatedArg = "--updated";
+    public static bool WasJustUpdated(string[] args) => args.Contains(UpdatedArg, StringComparer.OrdinalIgnoreCase);
+
+    static (string Url, string? Digest)? FindExeAsset(JsonElement release)
+    {
+        if (!release.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array) return null;
+        (string, string?)? fallback = null;
+        foreach (var a in assets.EnumerateArray())
+        {
+            string name = a.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+            string url = a.TryGetProperty("browser_download_url", out var u) ? u.GetString() ?? "" : "";
+            string? digest = a.TryGetProperty("digest", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() : null;
+            if (!name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+                !url.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase)) continue;
+            if (name.Equals("KeySwitcher.exe", StringComparison.OrdinalIgnoreCase)) return (url, digest);
+            fallback ??= (url, digest);
+        }
+        return fallback;
+    }
+
+    static async Task<byte[]> DownloadAsync(HttpClient http, string url, string? digest)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        req.Headers.Accept.ParseAdd("application/octet-stream");
+        using var dl = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        dl.DefaultRequestHeaders.UserAgent.ParseAdd($"KeySwitcher/{AppInfo.VersionText}");
+        using var resp = await dl.SendAsync(req);
+        resp.EnsureSuccessStatusCode();
+        byte[] bytes = await resp.Content.ReadAsByteArrayAsync();
+
+        if (bytes.Length < 4096 || bytes[0] != (byte)'M' || bytes[1] != (byte)'Z')
+            throw new InvalidDataException("The downloaded file is not a valid Windows program.");
+
+        // GitHub publishes a SHA-256 for every release asset; refuse anything that doesn't match.
+        if (digest != null && digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+        {
+            string actual = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+            if (!actual.Equals(digest[7..], StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The download is corrupted (checksum mismatch). Nothing was changed.");
+        }
+        return bytes;
+    }
+
+    /// <summary>
+    /// Windows lets a running exe be renamed (not overwritten), so: rename current -> .old.exe,
+    /// put the new file in its place, start it, exit. The new copy deletes .old.exe on startup.
+    /// If the folder isn't writable, the update is saved to Downloads instead.
+    /// </summary>
+    static void Install(byte[] exe, Version latest, Action exitApp)
+    {
+        string current = Environment.ProcessPath ?? throw new InvalidOperationException("Unknown exe path.");
+        string dir = Path.GetDirectoryName(current)!;
+        string name = Path.GetFileNameWithoutExtension(current);
+        string newPath = Path.Combine(dir, name + ".new.exe");
+        string oldPath = Path.Combine(dir, name + ".old.exe");
+
+        try
+        {
+            File.WriteAllBytes(newPath, exe);
+            if (File.Exists(oldPath)) File.Delete(oldPath);
+            File.Move(current, oldPath);
+            try
+            {
+                File.Move(newPath, current);
+            }
+            catch
+            {
+                File.Move(oldPath, current); // roll back
+                throw;
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            Log.Error(ex, "update install");
+            TryDelete(newPath);
+            string downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            Directory.CreateDirectory(downloads);
+            string saved = Path.Combine(downloads, $"KeySwitcher-v{latest.ToString(3)}.exe");
+            File.WriteAllBytes(saved, exe);
+            MessageBox.Show(
+                $"Key Switcher couldn't replace itself in\n{dir}\n(the folder may need administrator rights).\n\n" +
+                $"The new version was saved to:\n{saved}\n\nClose Key Switcher and replace the old exe with it.",
+                Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            Process.Start("explorer.exe", $"/select,\"{saved}\"");
+            return;
+        }
+
+        Log.Info($"Updated {AppInfo.VersionText} -> {latest.ToString(3)}; restarting.");
+        Process.Start(new ProcessStartInfo(current, UpdatedArg) { UseShellExecute = false, WorkingDirectory = dir });
+        exitApp();
+    }
+
+    /// <summary>Removes the previous version left behind by an update.</summary>
+    public static void CleanupAfterUpdate()
+    {
+        string? current = Environment.ProcessPath;
+        if (current == null) return;
+        string dir = Path.GetDirectoryName(current)!;
+        string name = Path.GetFileNameWithoutExtension(current);
+        // The old process may still be closing; retry for a few seconds in the background.
+        _ = Task.Run(async () =>
+        {
+            for (int i = 0; i < 20; i++)
+            {
+                if (TryDelete(Path.Combine(dir, name + ".old.exe"))) break;
+                await Task.Delay(500);
+            }
+            TryDelete(Path.Combine(dir, name + ".new.exe"));
+        });
+    }
+
+    static bool TryDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); return true; }
+        catch { return false; }
     }
 
     static bool TryParseVersion(string tag, out Version version)
