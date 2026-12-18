@@ -60,7 +60,8 @@ internal sealed class TrayApp : ApplicationContext
             ShowBalloon("Key Switcher updated", $"Now running v{AppInfo.VersionText}.", ToolTipIcon.Info);
         else if (firstRun)
             ShowBalloon("Key Switcher is running",
-                "Press Left Shift + Right Shift to switch language.\nRight-click this icon for options.", ToolTipIcon.Info);
+                "Press Left Shift + Right Shift to switch language.\nRight-click this icon for options.\n" +
+                "Free under the MIT License, no warranty (see About).", ToolTipIcon.Info);
     }
 
     // ---- core -----------------------------------------------------------------------------------
@@ -177,7 +178,10 @@ internal sealed class TrayApp : ApplicationContext
         ToolStripMenuItem Item(string text, Action onClick) => new(text, null, (_, _) => { onClick(); SaveAndApply(); });
 
         var menu = new ContextMenuStrip();
-        var header = new ToolStripMenuItem($"Key Switcher  v{AppInfo.VersionText}") { Enabled = false };
+        var header = new ToolStripMenuItem($"Key Switcher  v{AppInfo.VersionText}", null, (_, _) => ShowAbout())
+        {
+            Font = new Font(menu.Font, FontStyle.Bold),
+        };
 
         _miEnabled = Item("Enabled  (Left Shift + Right Shift)", () => _s.Enabled = !_s.Enabled);
         _miOverlay = Item("Show language popup", () => _s.ShowOverlay = !_s.ShowOverlay);
@@ -200,6 +204,7 @@ internal sealed class TrayApp : ApplicationContext
         var editSettings = new ToolStripMenuItem("Edit settings.json", null, (_, _) =>
             Process.Start(new ProcessStartInfo("notepad.exe", $"\"{Settings.FilePath}\"") { UseShellExecute = true }));
         var updates = new ToolStripMenuItem("Check for updates…", null, async (_, _) => await Updater.CheckAsync(_s.UpdateRepo, ExitThread));
+        var about = new ToolStripMenuItem("About && license…", null, (_, _) => ShowAbout());
         var exit = new ToolStripMenuItem("Exit", null, (_, _) => ExitThread());
 
         menu.Items.AddRange(new ToolStripItem[]
@@ -207,7 +212,7 @@ internal sealed class TrayApp : ApplicationContext
             header, new ToolStripSeparator(),
             _miEnabled, _miOverlay, _miTrayLang, trigger, method, _miStartup,
             new ToolStripSeparator(),
-            openFolder, editSettings, updates,
+            openFolder, editSettings, updates, about,
             new ToolStripSeparator(),
             exit,
         });
@@ -224,6 +229,17 @@ internal sealed class TrayApp : ApplicationContext
             _miWinSpace.Checked = _s.SwitchMethod == SwitchMethod.WinSpace;
         };
         return menu;
+    }
+
+    AboutForm? _about;
+
+    void ShowAbout()
+    {
+        if (_about is { IsDisposed: false }) { _about.Activate(); return; }
+        _about = new AboutForm();
+        _about.FormClosed += (_, _) => _about = null;
+        _about.Show();
+        _about.Activate();
     }
 
     void ShowBalloon(string title, string text, ToolTipIcon icon) => _tray.ShowBalloonTip(3000, title, text, icon);

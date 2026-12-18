@@ -11,9 +11,14 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
 
     <!-- Bump this for every release; the update checker compares it with the GitHub release tag (e.g. v1.0.1). -->
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <Product>Key Switcher</Product>
     <Description>Switch keyboard language with Left Shift + Right Shift</Description>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Shown in the tray menu's "About & license" window, so it travels with the exe. -->
+    <EmbeddedResource Include="LICENSE" LogicalName="LICENSE.txt" />
+  </ItemGroup>
 
 </Project>

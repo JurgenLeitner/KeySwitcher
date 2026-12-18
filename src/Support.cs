@@ -13,6 +13,7 @@ internal static class AppInfo
 {
     public static Version Version { get; } = Normalize(Assembly.GetEntryAssembly()?.GetName().Version ?? new Version(1, 0, 0));
     public static string VersionText => Version.ToString(3);
+    public static string RepoUrl => $"https://github.com/{Settings.DefaultUpdateRepo}";
     public static Version Normalize(Version v) => new(v.Major, v.Minor, Math.Max(0, v.Build));
 }
 

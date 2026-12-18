@@ -44,4 +44,5 @@ A tiny Windows tray app (~200 KB). Press **Left Shift + Right Shift** to switch 
 - **Windows Settings → Apps → Startup** can turn off the autostart entry. If the app stops starting with Windows, check that it is still on there.
 
 ## License
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The software is provided "as is", without warranty of any kind, and the authors accept no liability for its use.
+The full license text is built into the app: right-click the tray icon → **About & license…**.
